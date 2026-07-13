@@ -107,27 +107,79 @@ def call_claude(messages, system, tools):
     )
 
 
+# System prompt congelado con cache_control: se escribe al cache una vez y
+# cada turno posterior lo lee a ~10% del precio. El estado dinamico NO va
+# aqui (invalidaria el prefijo cacheado en cada turno).
+SYSTEM_CACHED = [
+    {
+        "type": "text",
+        "text": SYSTEM_PROMPT,
+        "cache_control": {"type": "ephemeral"},
+    }
+]
+
+
 async def run_agent(chat_id, user_text):
     history = await get_history(chat_id)
     state = await get_state(chat_id)
     history.append({"role": "user", "content": user_text})
 
     # 1. CLASIFICAR: estado absoluto observado por el auditor barato
+    validado_previo = state.get("resumen_validado", False)
     observado = clasificar(anthropic_client, history)
     if observado:
         state.update(observado)
+        # Ratchet: una vez validado (por el clasificador, la red de seguridad
+        # o /forzarbrief), no se revierte aunque el clasificador lo pierda.
+        if validado_previo:
+            state["resumen_validado"] = True
     state["turnos"] = state.get("turnos", 0) + 1
 
     # 2. DECIDIR FASE: determinista, en codigo
     fase = compute_fase(state)
 
+    # Red de seguridad: si llevamos varios turnos en CIERRE (el resumen ya se
+    # presento y el cliente no pidio correcciones), el clasificador pudo no
+    # detectar la confirmacion (ej. "No, asi esta bien"). Forzamos la
+    # validacion para que la entrevista nunca quede atascada.
+    if fase == "CIERRE":
+        state["turnos_cierre"] = state.get("turnos_cierre", 0) + 1
+        if state["turnos_cierre"] >= 3:
+            state["resumen_validado"] = True
+            fase = compute_fase(state)
+    else:
+        state["turnos_cierre"] = 0
+
     # 3. GATE DE HERRAMIENTAS: el brief solo existe para el modelo en fase BRIEF
     tools = [BRIEF_TOOL] if fase == "BRIEF" else []
-    system = SYSTEM_PROMPT + bloque_dinamico(state, fase)
 
     # 4. LLAMADA PRINCIPAL
+    # Breakpoint incremental: cache_control en el ultimo mensaje del historial
+    # hace que cada turno reutilice todo el prefijo anterior desde cache.
     messages = list(history)
-    response = call_claude(messages, system, tools)
+    messages[-1] = {
+        "role": "user",
+        "content": [
+            {
+                "type": "text",
+                "text": user_text,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+    }
+    # El estado dinamico viaja al final, fuera del system y fuera del
+    # historial persistido: no invalida nada de lo cacheado.
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                "<system-reminder>"
+                + bloque_dinamico(state, fase)
+                + "</system-reminder>"
+            ),
+        }
+    )
+    response = call_claude(messages, SYSTEM_CACHED, tools)
 
     while response.stop_reason == "tool_use":
         assistant_blocks = [b.model_dump() for b in response.content]
@@ -160,7 +212,7 @@ async def run_agent(chat_id, user_text):
                     }
                 )
         messages.append({"role": "user", "content": tool_results})
-        response = call_claude(messages, system, tools)
+        response = call_claude(messages, SYSTEM_CACHED, tools)
 
     final_text = "".join(b.text for b in response.content if b.type == "text").strip()
     if not final_text:
@@ -221,10 +273,29 @@ async def webhook(
                 f"Areas cubiertas: {state.get('areas_cubiertas', [])}\n"
                 f"Pain points cuantificados: {state.get('pain_points_cuantificados', 0)}\n"
                 f"Resumen validado: {state.get('resumen_validado', False)}\n"
-                f"Turnos: {state.get('turnos', 0)}",
+                f"Turnos: {state.get('turnos', 0)}\n"
+                f"Turnos en cierre: {state.get('turnos_cierre', 0)}",
             )
         elif text == "/id":
             await send_message(chat_id, f"Tu chat_id es: {chat_id}")
+        elif text == "/forzarbrief":
+            # Rescate manual para entrevistas atascadas en CIERRE: marca el
+            # resumen como validado y dispara el turno que genera el brief.
+            state = await get_state(chat_id)
+            if compute_fase(state) != "CIERRE":
+                await send_message(
+                    chat_id,
+                    "Solo puedo forzar el brief en fase CIERRE. "
+                    f"Fase actual: {compute_fase(state)}. Usa /estado para ver detalles.",
+                )
+            else:
+                state["resumen_validado"] = True
+                await save_state(chat_id, state)
+                await send_typing(chat_id)
+                reply = await run_agent(
+                    chat_id, "Confirmo que el resumen es correcto."
+                )
+                await send_message(chat_id, reply)
         else:
             await send_typing(chat_id)
             reply = await run_agent(chat_id, text)

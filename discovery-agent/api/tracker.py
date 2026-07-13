@@ -58,6 +58,13 @@ Criterios ESTRICTOS:
 - resumen_validado es true solo si el entrevistador ya presento un resumen
   de lo entendido Y el cliente lo confirmo explicitamente (o lo corrigio y
   acepto la correccion).
+- OJO con la forma de confirmar: los clientes confirman de muchas maneras.
+  Cuentan como confirmacion valida frases como "si", "correcto", "asi es",
+  "todo bien", "exacto", Y TAMBIEN respuestas que empiezan con "No" cuando
+  ese "No" significa "no hay nada que corregir", por ejemplo:
+  "No, asi esta bien", "no, todo correcto", "no, asi es la situacion real".
+  resumen_validado es false SOLO si el cliente pidio un cambio que aun no
+  fue incorporado, o si el resumen nunca se presento.
 
 Formato de respuesta:
 {"areas_cubiertas": [1, 3], "pain_points_cuantificados": 1, "resumen_validado": false}
