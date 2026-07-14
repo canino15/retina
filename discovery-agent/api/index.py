@@ -97,10 +97,10 @@ async def send_typing(chat_id):
 
 # ---------- Agente ----------
 
-def call_claude(messages, system, tools, tool_choice=None):
+def call_claude(messages, system, tools, tool_choice=None, max_tokens=1500):
     kwargs = {
         "model": MODEL,
-        "max_tokens": 1500,
+        "max_tokens": max_tokens,
         "system": system,
         "tools": tools,
         "messages": messages,
@@ -189,11 +189,17 @@ async def run_agent(chat_id, user_text):
             ),
         }
     )
-    response = call_claude(messages, SYSTEM_CACHED, tools, tool_choice)
+    # El brief es un JSON grande (pain points con citas, mapa de solucion):
+    # con 1500 tokens se trunca (stop_reason=max_tokens), el loop de tool_use
+    # nunca entra y el turno termina vacio. En BRIEF se amplia el techo.
+    max_tokens = 8000 if fase == "BRIEF" else 1500
+    response = call_claude(messages, SYSTEM_CACHED, tools, tool_choice, max_tokens)
     print(
         f"chat={chat_id} fase={fase} turno={state['turnos']} "
         f"tools={[t['name'] for t in tools]} stop={response.stop_reason}"
     )
+    if response.stop_reason == "max_tokens":
+        print(f"WARN chat={chat_id} respuesta truncada por max_tokens en fase {fase}")
 
     while response.stop_reason == "tool_use":
         assistant_blocks = [b.model_dump() for b in response.content]
