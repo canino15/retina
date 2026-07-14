@@ -21,13 +21,13 @@ estado absoluto evita drift acumulativo de conteos incrementales.
 import json
 
 AREAS = {
-    1: "OPERACION_ACTUAL",
-    2: "FUNNEL_Y_CONVERSION",
-    3: "PERDIDAS",
+    1: "OPERACION_GENERAL",
+    2: "FLUJO_DE_INFORMACION",
+    3: "FRICCIONES_Y_PERDIDAS",
     4: "HERRAMIENTAS_Y_WORKAROUNDS",
-    5: "EQUIPO_Y_COSTOS",
-    6: "ECONOMIA_UNITARIA",
-    7: "CATALOGO_Y_MARCA",
+    5: "TAREAS_REPETITIVAS_Y_COSTO",
+    6: "ECONOMIA_DEL_DOLOR",
+    7: "CONTEXTO_TECNOLOGICO",
 }
 
 # Areas obligatorias para pasar a CIERRE
@@ -41,13 +41,13 @@ CLASSIFIER_SYSTEM = """Eres un auditor de entrevistas de discovery de negocio.
 Analiza la transcripcion y responde SOLO con JSON valido, sin markdown.
 
 Areas posibles:
-1 OPERACION_ACTUAL: que venden, canales, quien atiende, horarios, volumen diario
-2 FUNNEL_Y_CONVERSION: tasa de conversion, donde se caen los clientes, duracion de venta
-3 PERDIDAS: ventas perdidas concretas, mensajes sin responder, clientes que desaparecen
-4 HERRAMIENTAS_Y_WORKAROUNDS: que usan hoy, soluciones caseras
-5 EQUIPO_Y_COSTOS: quien responde, horas dedicadas, costo de ese tiempo
-6 ECONOMIA_UNITARIA: ticket promedio, margen, volumen mensual de ventas
-7 CATALOGO_Y_MARCA: productos estrella, tono, objeciones tipicas, politica de precios
+1 OPERACION_GENERAL: que hace el negocio, procesos clave, quien hace que, volumen de operacion
+2 FLUJO_DE_INFORMACION: como entra un pedido/cliente/tarea, por que manos y sistemas pasa, donde se traba
+3 FRICCIONES_Y_PERDIDAS: errores concretos, retrabajos, demoras, cosas que se caen u olvidan
+4 HERRAMIENTAS_Y_WORKAROUNDS: que usan hoy (Excel, WhatsApp, papel, software), soluciones caseras
+5 TAREAS_REPETITIVAS_Y_COSTO: que se hace a mano repetidamente, quien, horas por semana
+6 ECONOMIA_DEL_DOLOR: costo estimado de las fricciones en plata o tiempo (horas x personas, ventas dilatadas)
+7 CONTEXTO_TECNOLOGICO: sistemas que ya usan, quien los administra, intentos previos de digitalizar
 
 Criterios ESTRICTOS:
 - Un area cuenta como cubierta solo si el CLIENTE dio datos concretos
@@ -102,7 +102,7 @@ def bloque_dinamico(state, fase):
         return base + (
             "Fase: ENTREVISTA. La herramienta de brief NO esta disponible aun. "
             "Continua la conversacion priorizando las areas pendientes, "
-            "especialmente PERDIDAS y ECONOMIA_UNITARIA si faltan. "
+            "especialmente FRICCIONES_Y_PERDIDAS y ECONOMIA_DEL_DOLOR si faltan. "
             "Recuerda cuantificar cada pain point (frecuencia + costo)."
         )
     if fase == "CIERRE":

@@ -1,7 +1,9 @@
 # Discovery Agent — Telegram + Vercel
 
-Bot de Telegram que entrevista a dueños de negocio (metodología Mom Test + JTBD)
-y genera un discovery brief estructurado vía function calling de Claude.
+Bot de Telegram que entrevista a dueños de negocio (metodología Mom Test) sobre
+su operación general para detectar fricciones resolubles con soluciones digitales
+(automatizaciones, integraciones, bots, dashboards) y genera un discovery brief
+estructurado — con mapa de solución y viabilidad — vía function calling de Claude.
 
 ## Estructura
 

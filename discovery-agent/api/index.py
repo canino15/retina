@@ -97,14 +97,17 @@ async def send_typing(chat_id):
 
 # ---------- Agente ----------
 
-def call_claude(messages, system, tools):
-    return anthropic_client.messages.create(
-        model=MODEL,
-        max_tokens=1500,
-        system=system,
-        tools=tools,
-        messages=messages,
-    )
+def call_claude(messages, system, tools, tool_choice=None):
+    kwargs = {
+        "model": MODEL,
+        "max_tokens": 1500,
+        "system": system,
+        "tools": tools,
+        "messages": messages,
+    }
+    if tool_choice:
+        kwargs["tool_choice"] = tool_choice
+    return anthropic_client.messages.create(**kwargs)
 
 
 # System prompt congelado con cache_control: se escribe al cache una vez y
@@ -150,8 +153,15 @@ async def run_agent(chat_id, user_text):
     else:
         state["turnos_cierre"] = 0
 
-    # 3. GATE DE HERRAMIENTAS: el brief solo existe para el modelo en fase BRIEF
+    # 3. GATE DE HERRAMIENTAS: el brief solo existe para el modelo en fase BRIEF.
+    # En BRIEF se FUERZA la llamada (tool_choice): sin esto el modelo puede
+    # narrar "voy a generar el brief" sin emitir el tool_use y quedarse atascado.
     tools = [BRIEF_TOOL] if fase == "BRIEF" else []
+    tool_choice = (
+        {"type": "tool", "name": "generar_discovery_brief"}
+        if fase == "BRIEF"
+        else None
+    )
 
     # 4. LLAMADA PRINCIPAL
     # Breakpoint incremental: cache_control en el ultimo mensaje del historial
@@ -179,7 +189,11 @@ async def run_agent(chat_id, user_text):
             ),
         }
     )
-    response = call_claude(messages, SYSTEM_CACHED, tools)
+    response = call_claude(messages, SYSTEM_CACHED, tools, tool_choice)
+    print(
+        f"chat={chat_id} fase={fase} turno={state['turnos']} "
+        f"tools={[t['name'] for t in tools]} stop={response.stop_reason}"
+    )
 
     while response.stop_reason == "tool_use":
         assistant_blocks = [b.model_dump() for b in response.content]
@@ -212,7 +226,10 @@ async def run_agent(chat_id, user_text):
                     }
                 )
         messages.append({"role": "user", "content": tool_results})
+        # Sin tool_choice: tras guardar el brief el modelo debe despedirse con
+        # texto; forzar la herramienta aqui causaria un loop infinito.
         response = call_claude(messages, SYSTEM_CACHED, tools)
+        print(f"chat={chat_id} fase={fase} post-tool stop={response.stop_reason}")
 
     final_text = "".join(b.text for b in response.content if b.type == "text").strip()
     if not final_text:
@@ -279,13 +296,14 @@ async def webhook(
         elif text == "/id":
             await send_message(chat_id, f"Tu chat_id es: {chat_id}")
         elif text == "/forzarbrief":
-            # Rescate manual para entrevistas atascadas en CIERRE: marca el
-            # resumen como validado y dispara el turno que genera el brief.
+            # Rescate manual para entrevistas atascadas en CIERRE o BRIEF:
+            # marca el resumen como validado y dispara el turno que genera
+            # el brief (en BRIEF el tool_choice forzado hace el resto).
             state = await get_state(chat_id)
-            if compute_fase(state) != "CIERRE":
+            if compute_fase(state) not in ("CIERRE", "BRIEF"):
                 await send_message(
                     chat_id,
-                    "Solo puedo forzar el brief en fase CIERRE. "
+                    "Solo puedo forzar el brief en fase CIERRE o BRIEF. "
                     f"Fase actual: {compute_fase(state)}. Usa /estado para ver detalles.",
                 )
             else:
