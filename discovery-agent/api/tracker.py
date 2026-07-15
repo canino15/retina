@@ -19,6 +19,8 @@ estado absoluto evita drift acumulativo de conteos incrementales.
 """
 
 import json
+import re
+import unicodedata
 
 AREAS = {
     1: "OPERACION_GENERAL",
@@ -71,10 +73,30 @@ Formato de respuesta:
 """
 
 
+CONFIRMACIONES = re.compile(
+    r"\b(correcto|perfecto|exacto|asi es|asi esta bien|asi esta perfecto|"
+    r"todo bien|todo correcto|de acuerdo|esta bien asi|confirmo|dale|listo)\b"
+    r"|^(si|sip|claro)[\s!.]*$"
+)
+
+
+def es_confirmacion(texto):
+    """Detecta en codigo confirmaciones cortas del resumen de cierre, sin
+    depender del clasificador. Respuestas largas suelen traer correcciones."""
+    t = unicodedata.normalize("NFKD", texto.strip().lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    if len(t) > 80:
+        return False
+    return bool(CONFIRMACIONES.search(t))
+
+
 def compute_fase(state):
     """Decide la fase actual a partir del estado. Determinista, en codigo."""
     if state.get("completado"):
         return "COMPLETADO"
+    # Rescate de admin (/forzarbrief_admin): brief con lo que haya.
+    if state.get("forzar_brief"):
+        return "BRIEF"
     areas = set(state.get("areas_cubiertas", []))
     areas_ok = len(areas) >= MIN_AREAS and AREAS_OBLIGATORIAS.issubset(areas)
     pains_ok = state.get("pain_points_cuantificados", 0) >= MIN_PAIN_POINTS
@@ -103,14 +125,20 @@ def bloque_dinamico(state, fase):
             "Fase: ENTREVISTA. La herramienta de brief NO esta disponible aun. "
             "Continua la conversacion priorizando las areas pendientes, "
             "especialmente FRICCIONES_Y_PERDIDAS y ECONOMIA_DEL_DOLOR si faltan. "
-            "Recuerda cuantificar cada pain point (frecuencia + costo)."
+            "Recuerda cuantificar cada pain point (frecuencia + costo). "
+            "PROHIBIDO: despedirte, decir que vas a generar el diagnostico o "
+            "dar la entrevista por terminada. El SISTEMA (no tu impresion) "
+            "decide cuando esta completa; la fuente de verdad son las areas "
+            "pendientes listadas arriba, aunque creas que ya las cubriste."
         )
     if fase == "CIERRE":
         return base + (
             "Fase: CIERRE. Ya tienes cobertura suficiente. En tu proximo "
             "mensaje presenta el resumen de validacion: lo que entendiste, "
             "con cifras, y pregunta si es correcto o hay que corregir algo. "
-            "La herramienta de brief NO esta disponible hasta que el cliente valide."
+            "La herramienta de brief NO esta disponible hasta que el cliente "
+            "valide. PROHIBIDO despedirte o decir que generaras el diagnostico: "
+            "tu unico trabajo en esta fase es validar el resumen."
         )
     if fase == "BRIEF":
         return base + (

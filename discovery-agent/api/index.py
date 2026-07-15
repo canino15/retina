@@ -15,7 +15,7 @@ from anthropic import Anthropic
 from fastapi import FastAPI, Header, Request
 
 from api.prompt import BRIEF_TOOL, MENSAJE_BIENVENIDA, SYSTEM_PROMPT
-from api.tracker import bloque_dinamico, clasificar, compute_fase
+from api.tracker import bloque_dinamico, clasificar, compute_fase, es_confirmacion
 
 app = FastAPI()
 
@@ -25,7 +25,10 @@ ADMIN_CHAT_ID = os.environ.get("ADMIN_CHAT_ID", "")
 REDIS_URL = os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
 REDIS_TOKEN = os.environ["UPSTASH_REDIS_REST_TOKEN"]
 MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6")
-MAX_HISTORY = 60
+# Techo de seguridad, no limite operativo: una entrevista normal (~25 turnos)
+# son ~50 mensajes. Con 60 se recortaba evidencia temprana y el clasificador
+# (que relee el historial) hacia RETROCEDER el estado de cobertura.
+MAX_HISTORY = 200
 
 anthropic_client = Anthropic()
 TG_API = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
@@ -127,29 +130,41 @@ async def run_agent(chat_id, user_text):
     state = await get_state(chat_id)
     history.append({"role": "user", "content": user_text})
 
-    # 1. CLASIFICAR: estado absoluto observado por el auditor barato
-    validado_previo = state.get("resumen_validado", False)
+    # 1. CLASIFICAR: estado absoluto observado por el auditor barato.
+    # RATCHET TOTAL: el clasificador relee el historial (que puede estar
+    # recortado), asi que su observacion solo puede SUMAR progreso, nunca
+    # restarlo. Sin esto, la cobertura retrocedia y el bot re-preguntaba
+    # areas ya cubiertas en entrevistas largas.
     observado = clasificar(anthropic_client, history)
     if observado:
-        state.update(observado)
-        # Ratchet: una vez validado (por el clasificador, la red de seguridad
-        # o /forzarbrief), no se revierte aunque el clasificador lo pierda.
-        if validado_previo:
-            state["resumen_validado"] = True
+        print(f"chat={chat_id} clasificador={json.dumps(observado)}")
+        state["areas_cubiertas"] = sorted(
+            set(state.get("areas_cubiertas", [])) | set(observado["areas_cubiertas"])
+        )
+        state["pain_points_cuantificados"] = max(
+            state.get("pain_points_cuantificados", 0),
+            observado["pain_points_cuantificados"],
+        )
+        state["resumen_validado"] = (
+            state.get("resumen_validado", False) or observado["resumen_validado"]
+        )
     state["turnos"] = state.get("turnos", 0) + 1
 
     # 2. DECIDIR FASE: determinista, en codigo
     fase = compute_fase(state)
 
-    # Red de seguridad: si llevamos varios turnos en CIERRE (el resumen ya se
-    # presento y el cliente no pidio correcciones), el clasificador pudo no
-    # detectar la confirmacion (ej. "No, asi esta bien"). Forzamos la
-    # validacion para que la entrevista nunca quede atascada.
+    # Redes de seguridad en CIERRE (el clasificador puede no detectar la
+    # confirmacion): (a) confirmacion determinista por regex una vez que el
+    # resumen ya se presento (2do turno en CIERRE en adelante); (b) si tras
+    # 3 turnos nadie pidio correcciones, se fuerza la validacion para que
+    # la entrevista nunca quede atascada.
     if fase == "CIERRE":
         state["turnos_cierre"] = state.get("turnos_cierre", 0) + 1
-        if state["turnos_cierre"] >= 3:
+        if state["turnos_cierre"] >= 2 and es_confirmacion(user_text):
             state["resumen_validado"] = True
-            fase = compute_fase(state)
+        elif state["turnos_cierre"] >= 3:
+            state["resumen_validado"] = True
+        fase = compute_fase(state)
     else:
         state["turnos_cierre"] = 0
 
@@ -301,6 +316,42 @@ async def webhook(
             )
         elif text == "/id":
             await send_message(chat_id, f"Tu chat_id es: {chat_id}")
+        elif text.startswith("/forzarbrief_admin"):
+            # Rescate de admin: genera el brief de CUALQUIER chat con la
+            # informacion disponible, en cualquier fase. Solo desde el admin.
+            if not ADMIN_CHAT_ID or str(chat_id) != str(ADMIN_CHAT_ID):
+                await send_message(chat_id, "Comando no disponible.")
+            else:
+                partes = text.split()
+                if len(partes) != 2:
+                    await send_message(chat_id, "Uso: /forzarbrief_admin <chat_id>")
+                else:
+                    target = partes[1]
+                    t_state = await get_state(target)
+                    if t_state.get("completado"):
+                        await send_message(
+                            chat_id, f"El chat {target} ya tiene brief generado."
+                        )
+                    elif not await redis_cmd("EXISTS", f"hist:{target}"):
+                        await send_message(
+                            chat_id, f"No hay historial para el chat {target}."
+                        )
+                    else:
+                        t_state["forzar_brief"] = True
+                        t_state["resumen_validado"] = True
+                        await save_state(target, t_state)
+                        await send_typing(chat_id)
+                        reply = await run_agent(
+                            target,
+                            "[SISTEMA] Genera el brief AHORA con la informacion "
+                            "disponible. Lo que falte registralo en "
+                            "areas_no_cubiertas.",
+                        )
+                        await send_message(
+                            chat_id,
+                            f"Brief forzado para chat {target}. "
+                            f"Respuesta del agente:\n\n{reply}",
+                        )
         elif text == "/forzarbrief":
             # Rescate manual para entrevistas atascadas en CIERRE o BRIEF:
             # marca el resumen como validado y dispara el turno que genera
