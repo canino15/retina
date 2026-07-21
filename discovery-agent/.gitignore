@@ -1,3 +1,10 @@
 __pycache__/
 .env*
 .vercel
+.venv/
+
+# Datos de clientes y salidas del harness de retesteo (no versionar)
+eval/export/
+export/
+corridas/
+*.run.json
