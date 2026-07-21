@@ -1,9 +1,16 @@
 # Discovery Agent — Telegram + Vercel
 
-Bot de Telegram que entrevista a dueños de negocio (metodología Mom Test) sobre
-su operación general para detectar fricciones resolubles con soluciones digitales
-(automatizaciones, integraciones, bots, dashboards) y genera un discovery brief
-estructurado — con mapa de solución y viabilidad — vía function calling de Claude.
+Bot de Telegram que hace un **discovery general y ágil** a dueños de negocio
+(metodología Mom Test): entiende la operación a grandes rasgos para **detectar
+la oportunidad de negocio principal** que el equipo pueda convertir en una
+solución digital que vender (automatizaciones, integraciones, bots, dashboards).
+Genera un discovery brief estructurado — enfocado en la oportunidad, con
+fricciones y viabilidad — vía function calling de Claude.
+
+Es la **primera pasada** (amplia, no exhaustiva). La cuantificación fina de
+costos la hará una etapa de detalle posterior; por eso aquí basta con una
+noción gruesa de magnitud y **el cliente puede pedir cerrar en cualquier
+momento**.
 
 ## Estructura
 
@@ -92,10 +99,13 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 ## Qué observar en las pruebas con gente real
 
 1. ¿El agente pregunta por hechos pasados o se le escapan hipotéticos?
-2. ¿Cuantifica los pains (frecuencia + costo) o acepta respuestas vagas?
-3. ¿El resumen de cierre coincide con lo que la persona dijo?
-4. ¿Cuántos turnos toma llegar al brief? (target: 15-25)
-5. Guarda las transcripciones: son tu material de calibración del prompt.
+2. ¿Capta la magnitud aproximada del dolor sin taladrar cifras ni repetir
+   preguntas ya respondidas?
+3. ¿Respeta cuando la persona dice "ya, cierra" y cierra en vez de seguir?
+4. ¿El resumen de cierre coincide con lo que la persona dijo?
+5. ¿Sale con una **oportunidad principal** clara para armar el pitch?
+6. ¿Cuántos turnos toma llegar al brief? (target: 12-15)
+7. Guarda las transcripciones: son tu material de calibración del prompt.
 
 ## Limitaciones conscientes de este prototipo
 
@@ -112,13 +122,18 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 
 **Fases**: ENTREVISTA → CIERRE → BRIEF → COMPLETADO
 
+Las 4 áreas de esta etapa general: `1 OPERACION`, `2 FLUJO_Y_FRICCIONES`,
+`3 HERRAMIENTAS`, `4 OPORTUNIDAD`.
+
 1. **Clasificador auditor** (Haiku, ~$0.003/turno): tras cada mensaje del
    cliente, lee la transcripción y reporta estado absoluto: qué áreas tienen
-   datos concretos, cuántos pain points están cuantificados (frecuencia +
-   costo), y si el cliente ya validó el resumen.
-2. **Transición determinista** (`compute_fase`): el código verifica ≥5 áreas
-   (incluyendo PÉRDIDAS y ECONOMÍA) + ≥2 pain points → CIERRE; resumen
-   validado → BRIEF; brief guardado → COMPLETADO.
+   datos concretos, cuántas fricciones se identificaron (con noción de
+   magnitud, sin exigir costo en dinero), y si el cliente ya validó el resumen.
+2. **Transición determinista** (`compute_fase`): el código verifica ≥2 áreas
+   (incluyendo FLUJO_Y_FRICCIONES) + ≥1 fricción → CIERRE; resumen validado →
+   BRIEF; brief guardado → COMPLETADO. **El cliente manda**: si pide cerrar
+   ("ya", "cierra", "estás dando vueltas") y hay un piso mínimo de contexto,
+   salta directo a CIERRE sin retenerlo (`pide_cierre` / `cierre_solicitado`).
 3. **Gate de herramientas**: `generar_discovery_brief` solo se incluye en el
    request cuando la fase es BRIEF. En cualquier otra fase el modelo NO puede
    dispararla aunque "quiera" — imposible el brief prematuro.

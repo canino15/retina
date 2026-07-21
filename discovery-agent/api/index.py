@@ -15,7 +15,13 @@ from anthropic import Anthropic
 from fastapi import FastAPI, Header, Request
 
 from api.prompt import BRIEF_TOOL, MENSAJE_BIENVENIDA, SYSTEM_PROMPT
-from api.tracker import bloque_dinamico, clasificar, compute_fase, es_confirmacion
+from api.tracker import (
+    bloque_dinamico,
+    clasificar,
+    compute_fase,
+    es_confirmacion,
+    pide_cierre,
+)
 
 app = FastAPI()
 
@@ -37,6 +43,7 @@ ESTADO_INICIAL = {
     "areas_cubiertas": [],
     "pain_points_cuantificados": 0,
     "resumen_validado": False,
+    "cierre_solicitado": False,
     "completado": False,
     "turnos": 0,
 }
@@ -150,6 +157,13 @@ async def run_agent(chat_id, user_text):
         )
     state["turnos"] = state.get("turnos", 0) + 1
 
+    # EL CLIENTE MANDA: si en este turno pide cerrar, se marca de forma
+    # permanente. compute_fase lo respeta saltando a validar/cerrar apenas
+    # haya un piso minimo de contexto. Es un latch: una vez pedido, no se
+    # revierte (el cliente no tiene que repetir "cierra ya" en cada turno).
+    if pide_cierre(user_text):
+        state["cierre_solicitado"] = True
+
     # 2. DECIDIR FASE: determinista, en codigo
     fase = compute_fase(state)
 
@@ -160,7 +174,12 @@ async def run_agent(chat_id, user_text):
     # la entrevista nunca quede atascada.
     if fase == "CIERRE":
         state["turnos_cierre"] = state.get("turnos_cierre", 0) + 1
-        if state["turnos_cierre"] >= 2 and es_confirmacion(user_text):
+        # Una vez presentado el resumen (turno 2 en adelante), tanto una
+        # confirmacion como un nuevo empujon de cierre ("ya", "cierra")
+        # validan. A los 3 turnos se fuerza para no quedar atascado.
+        if state["turnos_cierre"] >= 2 and (
+            es_confirmacion(user_text) or pide_cierre(user_text)
+        ):
             state["resumen_validado"] = True
         elif state["turnos_cierre"] >= 3:
             state["resumen_validado"] = True
