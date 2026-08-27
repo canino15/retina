@@ -5,8 +5,8 @@ entrevistar al agente bajo prueba y ver si reproduce/mejora el resultado.
 """
 
 SIM_SYSTEM_TEMPLATE = """Eres el DUENO/RESPONSABLE de un negocio y estas siendo
-entrevistado por un consultor que quiere entender tu operacion. Debes actuar
-como esa persona en todo momento.
+entrevistado por un consultor que quiere entender tu negocio, tus clientes y
+como los consigues. Debes actuar como esa persona en todo momento.
 
 Tu conocimiento sobre el negocio proviene EXCLUSIVAMENTE de esta transcripcion
 de una entrevista anterior (lo que dijiste ahi es la verdad de tu negocio):

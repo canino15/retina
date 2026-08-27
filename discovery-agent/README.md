@@ -1,14 +1,17 @@
 # Discovery Agent — Telegram + Vercel
 
 Bot de Telegram que hace un **discovery general y ágil** a dueños de negocio
-(metodología Mom Test): entiende la operación a grandes rasgos para **detectar
-la oportunidad de negocio principal** que el equipo pueda convertir en una
-solución digital que vender (automatizaciones, integraciones, bots, dashboards).
-Genera un discovery brief estructurado — enfocado en la oportunidad, con
-fricciones y viabilidad — vía function calling de Claude.
+(metodología Mom Test) orientado a **adquisición de clientes**: levanta el
+contexto del negocio (qué industria es, qué producto o servicio vende, a quién
+le vende hoy) y detecta **dónde tiene sentido buscar clientes nuevos**. El
+framework es el **ICP derivado de evidencia**: los mejores clientes actuales
+revelan el perfil del cliente ideal, y sus historias de llegada revelan los
+canales que de verdad funcionan. Genera un brief de prospección estructurado —
+perfil del negocio, ICP, canales con evidencia e hipótesis de dónde buscar —
+vía function calling de Claude.
 
-Es la **primera pasada** (amplia, no exhaustiva). La cuantificación fina de
-costos la hará una etapa de detalle posterior; por eso aquí basta con una
+Es la **primera pasada** (amplia, no exhaustiva). La estrategia fina de
+canales la hará una etapa de detalle posterior; por eso aquí basta con una
 noción gruesa de magnitud y **el cliente puede pedir cerrar en cualquier
 momento**.
 
@@ -16,7 +19,7 @@ momento**.
 
 ```
 api/index.py    → webhook FastAPI (lógica del bot)
-api/prompt.py   → system prompt + tool generar_discovery_brief
+api/prompt.py   → system prompt + tool generar_brief_prospeccion
 requirements.txt
 vercel.json     → rewrites + maxDuration 60s
 ```
@@ -77,7 +80,8 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 
 ### 7. Probar
 1. Abre tu bot en Telegram y envía `/start`.
-2. Simula ser un joyero: responde sus preguntas.
+2. Simula ser un dueño de negocio (ej. un joyero que quiere más clientes):
+   responde sus preguntas.
 3. Comandos útiles: `/reset` (borrar sesión), `/brief` (ver el brief JSON),
    `/id` (tu chat_id).
 
@@ -98,14 +102,17 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 
 ## Qué observar en las pruebas con gente real
 
-1. ¿El agente pregunta por hechos pasados o se le escapan hipotéticos?
-2. ¿Capta la magnitud aproximada del dolor sin taladrar cifras ni repetir
+1. ¿El agente pregunta por hechos pasados (clientes reales, cómo llegaron) o
+   se le escapan hipotéticos ("¿a quién te gustaría venderle?")?
+2. ¿Consigue 2-3 casos concretos de clientes sin taladrar cifras ni repetir
    preguntas ya respondidas?
-3. ¿Respeta cuando la persona dice "ya, cierra" y cierra en vez de seguir?
-4. ¿El resumen de cierre coincide con lo que la persona dijo?
-5. ¿Sale con una **oportunidad principal** clara para armar el pitch?
-6. ¿Cuántos turnos toma llegar al brief? (target: 12-15)
-7. Guarda las transcripciones: son tu material de calibración del prompt.
+3. ¿Distingue evidencia de venta real de deseos ("deberíamos estar en
+   Instagram" no cuenta)?
+4. ¿Respeta cuando la persona dice "ya, cierra" y cierra en vez de seguir?
+5. ¿El resumen de cierre coincide con lo que la persona dijo?
+6. ¿Sale con un **ICP claro** y al menos una hipótesis de **dónde buscar**?
+7. ¿Cuántos turnos toma llegar al brief? (target: 12-15)
+8. Guarda las transcripciones: son tu material de calibración del prompt.
 
 ## Limitaciones conscientes de este prototipo
 
@@ -122,19 +129,20 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 
 **Fases**: ENTREVISTA → CIERRE → BRIEF → COMPLETADO
 
-Las 4 áreas de esta etapa general: `1 OPERACION`, `2 FLUJO_Y_FRICCIONES`,
-`3 HERRAMIENTAS`, `4 OPORTUNIDAD`.
+Las 4 áreas de esta etapa general: `1 NEGOCIO_Y_OFERTA`, `2 CLIENTES_Y_PATRON`,
+`3 CANALES_Y_VENTA`, `4 DONDE_BUSCAR`.
 
 1. **Clasificador auditor** (Haiku, ~$0.003/turno): tras cada mensaje del
    cliente, lee la transcripción y reporta estado absoluto: qué áreas tienen
-   datos concretos, cuántas fricciones se identificaron (con noción de
-   magnitud, sin exigir costo en dinero), y si el cliente ya validó el resumen.
+   datos concretos, cuántos casos concretos de clientes describió (quién es +
+   cómo llegó o por qué compró), y si el cliente ya validó el resumen.
 2. **Transición determinista** (`compute_fase`): el código verifica ≥2 áreas
-   (incluyendo FLUJO_Y_FRICCIONES) + ≥1 fricción → CIERRE; resumen validado →
-   BRIEF; brief guardado → COMPLETADO. **El cliente manda**: si pide cerrar
-   ("ya", "cierra", "estás dando vueltas") y hay un piso mínimo de contexto,
-   salta directo a CIERRE sin retenerlo (`pide_cierre` / `cierre_solicitado`).
-3. **Gate de herramientas**: `generar_discovery_brief` solo se incluye en el
+   (incluyendo CLIENTES_Y_PATRON) + ≥2 casos de clientes → CIERRE; resumen
+   validado → BRIEF; brief guardado → COMPLETADO. **El cliente manda**: si pide
+   cerrar ("ya", "cierra", "estás dando vueltas") y hay un piso mínimo de
+   contexto, salta directo a CIERRE sin retenerlo (`pide_cierre` /
+   `cierre_solicitado`).
+3. **Gate de herramientas**: `generar_brief_prospeccion` solo se incluye en el
    request cuando la fase es BRIEF. En cualquier otra fase el modelo NO puede
    dispararla aunque "quiera" — imposible el brief prematuro.
 4. **Prompt dinámico**: cada turno se inyecta el estado (áreas cubiertas /

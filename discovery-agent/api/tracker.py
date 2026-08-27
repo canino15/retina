@@ -4,7 +4,7 @@ Coverage tracker como maquina de estados ligera.
 
 El CODIGO (no el modelo conversacional) decide:
   - en que fase esta la entrevista
-  - si la herramienta generar_discovery_brief esta disponible
+  - si la herramienta generar_brief_prospeccion esta disponible
   - que instrucciones dinamicas se inyectan al system prompt
 
 Fases:
@@ -14,13 +14,14 @@ Fases:
   BRIEF      -> resumen validado por el cliente. Tool habilitada.
   COMPLETADO -> brief generado. Sin tool, solo despedida.
 
-Esta etapa es un discovery GENERAL: el objetivo es entender la operacion y
-detectar la oportunidad de negocio principal, NO auditar costos al centavo.
-Por eso los umbrales son bajos y el cliente puede pedir cerrar en cualquier
+Esta etapa es un discovery GENERAL de adquisicion: el objetivo es levantar el
+contexto del negocio (industria, oferta, clientes actuales) y detectar donde
+tiene sentido buscar clientes nuevos, NO disenar la estrategia completa. Por
+eso los umbrales son bajos y el cliente puede pedir cerrar en cualquier
 momento; una etapa posterior entra al detalle.
 
 Un clasificador barato (Haiku) observa la conversacion y reporta estado
-absoluto (areas cubiertas, fricciones identificadas, resumen validado). El
+absoluto (areas cubiertas, casos de clientes concretos, resumen validado). El
 estado absoluto evita drift acumulativo de conteos incrementales.
 """
 
@@ -29,36 +30,38 @@ import re
 import unicodedata
 
 AREAS = {
-    1: "OPERACION",
-    2: "FLUJO_Y_FRICCIONES",
-    3: "HERRAMIENTAS",
-    4: "OPORTUNIDAD",
+    1: "NEGOCIO_Y_OFERTA",
+    2: "CLIENTES_Y_PATRON",
+    3: "CANALES_Y_VENTA",
+    4: "DONDE_BUSCAR",
 }
 
 # Cobertura minima para pasar a CIERRE por la via normal.
-AREAS_OBLIGATORIAS = {2}  # entender el flujo y sus fricciones es el minimo
+AREAS_OBLIGATORIAS = {2}  # sin clientes reales no hay perfil ideal que derivar
 MIN_AREAS = 2
-MIN_PAIN_POINTS = 1
+# Casos concretos de clientes (quien es + como llego / por que compro). Con
+# menos de 2 no hay patron del que derivar el perfil ideal.
+MIN_CASOS_CLIENTE = 2
 
 CLASSIFIER_MODEL = "claude-haiku-4-5-20251001"
 
-CLASSIFIER_SYSTEM = """Eres un auditor de entrevistas de discovery de negocio
-(etapa GENERAL, no de detalle). Analiza la transcripcion y responde SOLO con
-JSON valido, sin markdown.
+CLASSIFIER_SYSTEM = """Eres un auditor de entrevistas de discovery comercial
+(etapa GENERAL, orientada a adquisicion de clientes). Analiza la transcripcion
+y responde SOLO con JSON valido, sin markdown.
 
 Areas posibles:
-1 OPERACION: que hace el negocio, procesos clave, quien hace que, volumen aprox
-2 FLUJO_Y_FRICCIONES: como entra y avanza un pedido/cliente/tarea, por que manos y sistemas pasa, donde se traba, se demora o se pierde; errores y retrabajos concretos
-3 HERRAMIENTAS: que usan hoy (Excel, WhatsApp, email, software), soluciones caseras, que vive desconectado
-4 OPORTUNIDAD: quedo claro cual es el dolor que mas pesa y por donde podria ayudar una solucion digital acotada
+1 NEGOCIO_Y_OFERTA: que hace el negocio, que industria es, que producto o servicio vende, ticket aproximado, a quien le vende hoy, zona o alcance
+2 CLIENTES_Y_PATRON: casos concretos de clientes actuales (quienes son, como llegaron, por que compraron) y que tienen en comun
+3 CANALES_Y_VENTA: como consigue clientes hoy, que canales ha intentado y con que resultado real de ventas, como es el proceso de venta y quien decide
+4 DONDE_BUSCAR: quedo claro que perfil de cliente conviene buscar y por donde tendria sentido llegarle
 
 Criterios:
 - Un area cuenta como cubierta solo si el CLIENTE dio datos concretos
   (hechos, ejemplos reales), no si solo se pregunto.
-- Una friccion cuenta como identificada si el cliente describio un problema
-  real (retrabajo, demora, doble trabajo, algo que se pierde u olvida). NO
-  hace falta que tenga costo en dinero: basta una nocion de cada cuanto pasa
-  o cuanto pesa. Cuenta cuantas fricciones DISTINTAS identifico.
+- Un caso de cliente cuenta si el cliente describio un cliente REAL y
+  concreto: quien es y como llego o por que compro. "Mis clientes son de
+  todo tipo" NO cuenta; "la clinica X me llego referida por Y" SI cuenta.
+  Cuenta cuantos casos DISTINTOS describio.
 - resumen_validado es true solo si el entrevistador ya presento un resumen de
   lo entendido Y el cliente lo confirmo explicitamente (o lo corrigio y acepto
   la correccion).
@@ -70,7 +73,7 @@ Criterios:
   cambio que aun no fue incorporado, o si el resumen nunca se presento.
 
 Formato de respuesta:
-{"areas_cubiertas": [1, 2], "pain_points_cuantificados": 1, "resumen_validado": false}
+{"areas_cubiertas": [1, 2], "casos_cliente": 1, "resumen_validado": false}
 """
 
 
@@ -123,15 +126,15 @@ def compute_fase(state):
         return "BRIEF"
     areas = set(state.get("areas_cubiertas", []))
     areas_ok = len(areas) >= MIN_AREAS and AREAS_OBLIGATORIAS.issubset(areas)
-    pains_ok = state.get("pain_points_cuantificados", 0) >= MIN_PAIN_POINTS
+    casos_ok = state.get("casos_cliente", 0) >= MIN_CASOS_CLIENTE
 
     # EL CLIENTE MANDA: si pidio cerrar y hay un piso minimo de contexto
-    # (algo de fricciones capturado), respetamos y saltamos a validar/cerrar.
-    piso_minimo = (2 in areas) or state.get("pain_points_cuantificados", 0) >= 1
+    # (algo de clientes reales capturado), respetamos y saltamos a validar/cerrar.
+    piso_minimo = (2 in areas) or state.get("casos_cliente", 0) >= 1
     if state.get("cierre_solicitado") and piso_minimo:
         return "BRIEF" if state.get("resumen_validado") else "CIERRE"
 
-    if not (areas_ok and pains_ok):
+    if not (areas_ok and casos_ok):
         return "ENTREVISTA"
     if not state.get("resumen_validado"):
         return "CIERRE"
@@ -148,8 +151,8 @@ def bloque_dinamico(state, fase):
         f"\n\n# ESTADO ACTUAL DE LA ENTREVISTA (gestionado por el sistema)\n"
         f"Areas cubiertas: {nombres(cubiertas)}\n"
         f"Areas pendientes: {nombres(pendientes)}\n"
-        f"Fricciones identificadas: {state.get('pain_points_cuantificados', 0)} "
-        f"(minimo requerido: {MIN_PAIN_POINTS})\n"
+        f"Casos concretos de clientes: {state.get('casos_cliente', 0)} "
+        f"(minimo requerido: {MIN_CASOS_CLIENTE})\n"
     )
     if state.get("cierre_solicitado"):
         base += "SENAL: el cliente quiere cerrar. Respetala, no lo retengas.\n"
@@ -158,32 +161,34 @@ def bloque_dinamico(state, fase):
         return base + (
             "Fase: ENTREVISTA. La herramienta de brief aun no esta disponible. "
             "Sigue la conversacion de forma AMPLIA cubriendo las areas "
-            "pendientes, sobre todo FLUJO_Y_FRICCIONES y la OPORTUNIDAD "
-            "principal. Con una nocion gruesa de magnitud basta: NO taladres "
-            "cifras exactas de dinero ni repitas preguntas ya respondidas. Aun "
+            "pendientes, sobre todo CLIENTES_Y_PATRON (casos reales de "
+            "clientes: quien es, como llego, por que compro) y la hipotesis de "
+            "DONDE_BUSCAR. Con una nocion gruesa de magnitud basta: NO "
+            "taladres cifras exactas ni repitas preguntas ya respondidas. Aun "
             "no te despidas ni digas que generaras el diagnostico; todavia "
             "falta la cobertura minima que ves arriba."
         )
     if fase == "CIERRE":
         return base + (
             "Fase: CIERRE. Ya tienes lo suficiente. En tu proximo mensaje "
-            "presenta UN resumen breve (operacion en una linea, dolor principal "
-            "y la oportunidad que ves) y pregunta si es correcto o hay que "
-            "corregir algo. Presentalo UNA sola vez; no sigas preguntando ni "
-            "pidas mas cifras. La herramienta se habilita cuando el cliente "
-            "valide."
+            "presenta UN resumen breve (negocio y oferta en una linea, patron "
+            "de sus mejores clientes, como le llegan hoy y donde ves mas "
+            "sentido buscar) y pregunta si es correcto o hay que corregir "
+            "algo. Presentalo UNA sola vez; no sigas preguntando ni pidas mas "
+            "datos. La herramienta se habilita cuando el cliente valide."
         )
     if fase == "BRIEF":
         return base + (
             "Fase: BRIEF. El cliente ya valido su resumen (o pidio cerrar). "
-            "Llama AHORA a la herramienta generar_discovery_brief con lo mejor "
-            "que tengas, incorporando cualquier correccion del cliente. Lo que "
-            "no alcanzaste a cubrir registralo en areas_no_cubiertas."
+            "Llama AHORA a la herramienta generar_brief_prospeccion con lo "
+            "mejor que tengas, incorporando cualquier correccion del cliente. "
+            "Lo que no alcanzaste a cubrir registralo en areas_no_cubiertas."
         )
     return base + (
         "Fase: COMPLETADO. El brief ya fue generado. Agradece, dile al cliente "
-        "que el equipo le compartira el diagnostico pronto, y responde "
-        "amablemente cualquier pregunta final sin reabrir la entrevista."
+        "que el equipo le compartira pronto donde ve las mejores oportunidades "
+        "de conseguir clientes, y responde amablemente cualquier pregunta "
+        "final sin reabrir la entrevista."
     )
 
 
@@ -215,9 +220,7 @@ def clasificar(anthropic_client, history):
             "areas_cubiertas": [
                 a for a in data.get("areas_cubiertas", []) if a in AREAS
             ],
-            "pain_points_cuantificados": int(
-                data.get("pain_points_cuantificados", 0)
-            ),
+            "casos_cliente": int(data.get("casos_cliente", 0)),
             "resumen_validado": bool(data.get("resumen_validado", False)),
         }
     except (json.JSONDecodeError, ValueError, TypeError):

@@ -41,7 +41,7 @@ SIM_MODEL = os.environ.get("SIM_MODEL", "claude-haiku-4-5-20251001")
 
 ESTADO_INICIAL = {
     "areas_cubiertas": [],
-    "pain_points_cuantificados": 0,
+    "casos_cliente": 0,
     "resumen_validado": False,
     "cierre_solicitado": False,
     "completado": False,
@@ -63,9 +63,9 @@ def agent_turn(client, history, state, user_text):
         state["areas_cubiertas"] = sorted(
             set(state.get("areas_cubiertas", [])) | set(observado["areas_cubiertas"])
         )
-        state["pain_points_cuantificados"] = max(
-            state.get("pain_points_cuantificados", 0),
-            observado["pain_points_cuantificados"],
+        state["casos_cliente"] = max(
+            state.get("casos_cliente", 0),
+            observado["casos_cliente"],
         )
         state["resumen_validado"] = (
             state.get("resumen_validado", False) or observado["resumen_validado"]
@@ -90,7 +90,7 @@ def agent_turn(client, history, state, user_text):
 
     tools = [BRIEF_TOOL] if fase == "BRIEF" else []
     tool_choice = (
-        {"type": "tool", "name": "generar_discovery_brief"}
+        {"type": "tool", "name": BRIEF_TOOL["name"]}
         if fase == "BRIEF"
         else None
     )
@@ -124,7 +124,7 @@ def agent_turn(client, history, state, user_text):
         )
         tool_results = []
         for block in response.content:
-            if block.type == "tool_use" and block.name == "generar_discovery_brief":
+            if block.type == "tool_use" and block.name == BRIEF_TOOL["name"]:
                 brief = block.input
                 state["completado"] = True
                 tool_results.append(

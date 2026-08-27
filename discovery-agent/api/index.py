@@ -41,7 +41,7 @@ TG_API = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
 ESTADO_INICIAL = {
     "areas_cubiertas": [],
-    "pain_points_cuantificados": 0,
+    "casos_cliente": 0,
     "resumen_validado": False,
     "cierre_solicitado": False,
     "completado": False,
@@ -148,9 +148,9 @@ async def run_agent(chat_id, user_text):
         state["areas_cubiertas"] = sorted(
             set(state.get("areas_cubiertas", [])) | set(observado["areas_cubiertas"])
         )
-        state["pain_points_cuantificados"] = max(
-            state.get("pain_points_cuantificados", 0),
-            observado["pain_points_cuantificados"],
+        state["casos_cliente"] = max(
+            state.get("casos_cliente", 0),
+            observado["casos_cliente"],
         )
         state["resumen_validado"] = (
             state.get("resumen_validado", False) or observado["resumen_validado"]
@@ -192,7 +192,7 @@ async def run_agent(chat_id, user_text):
     # narrar "voy a generar el brief" sin emitir el tool_use y quedarse atascado.
     tools = [BRIEF_TOOL] if fase == "BRIEF" else []
     tool_choice = (
-        {"type": "tool", "name": "generar_discovery_brief"}
+        {"type": "tool", "name": BRIEF_TOOL["name"]}
         if fase == "BRIEF"
         else None
     )
@@ -223,7 +223,7 @@ async def run_agent(chat_id, user_text):
             ),
         }
     )
-    # El brief es un JSON grande (pain points con citas, mapa de solucion):
+    # El brief es un JSON grande (casos de clientes con citas, ICP, hipotesis):
     # con 1500 tokens se trunca (stop_reason=max_tokens), el loop de tool_use
     # nunca entra y el turno termina vacio. En BRIEF se amplia el techo.
     max_tokens = 8000 if fase == "BRIEF" else 1500
@@ -241,7 +241,7 @@ async def run_agent(chat_id, user_text):
 
         tool_results = []
         for block in response.content:
-            if block.type == "tool_use" and block.name == "generar_discovery_brief":
+            if block.type == "tool_use" and block.name == BRIEF_TOOL["name"]:
                 brief = block.input
                 brief["_meta"] = {
                     "turnos": state["turnos"],
@@ -328,7 +328,7 @@ async def webhook(
                 chat_id,
                 f"Fase: {fase}\n"
                 f"Areas cubiertas: {state.get('areas_cubiertas', [])}\n"
-                f"Pain points cuantificados: {state.get('pain_points_cuantificados', 0)}\n"
+                f"Casos de clientes concretos: {state.get('casos_cliente', 0)}\n"
                 f"Resumen validado: {state.get('resumen_validado', False)}\n"
                 f"Turnos: {state.get('turnos', 0)}\n"
                 f"Turnos en cierre: {state.get('turnos_cierre', 0)}",

@@ -71,7 +71,8 @@ python -m eval.replay --file export/hist_123456789.json   # retestea sin Redis
 1. Guardá una corrida base: `--out corridas/base.json`.
 2. Cambiá `api/prompt.py` o `api/tracker.py`.
 3. Volvé a correr el mismo `--chat` y compará: ¿llega a cierre en menos turnos?,
-   ¿el brief captura mejor la oportunidad?, ¿deja de dar vueltas con los costos?
+   ¿el brief captura mejor el ICP y dónde buscar?, ¿consigue casos concretos de
+   clientes sin dar vueltas?
 
 ## Notas
 
